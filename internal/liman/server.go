@@ -9,6 +9,10 @@ import (
 
 // GetServer searches db and returns matching server
 func GetServer(server *models.Server) (*models.Server, error) {
+	if server == nil || len(server.ID) < 1 {
+		return nil, fiber.NewError(fiber.StatusBadRequest, "server id is required")
+	}
+
 	result := database.Connection().Where(&server).First(&server)
 
 	if result.Error != nil {
