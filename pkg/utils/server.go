@@ -11,6 +11,7 @@ import (
 	"github.com/gofiber/helmet/v2"
 	"github.com/limanmys/render-engine/app/middleware/app_logger"
 	"github.com/limanmys/render-engine/app/middleware/auth"
+	"github.com/limanmys/render-engine/app/middleware/external_access"
 	"github.com/limanmys/render-engine/app/middleware/permission"
 	"github.com/limanmys/render-engine/app/routes"
 	"github.com/limanmys/render-engine/internal/constants"
@@ -39,6 +40,8 @@ func CreateServer() {
 	app.Use(recover.New())
 	app.Use(helmet.New())
 	app.Use(compress.New())
+	// Reject proxied (public) requests to internal endpoints before auth.
+	app.Use(external_access.New(app))
 	app.Use(auth.New())
 	app.Use(permission.New())
 	app.Use(app_logger.New())

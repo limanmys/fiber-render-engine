@@ -4,7 +4,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/monitor"
 	"github.com/limanmys/render-engine/app/handlers"
-	"github.com/limanmys/render-engine/app/middleware/local_access"
+	"github.com/limanmys/render-engine/app/middleware/liman_permission"
 )
 
 // Install initializes all routes of application
@@ -58,8 +58,9 @@ func Install(app *fiber.App) {
 	app.Delete("/cronjobs/:id", handlers.DeleteCronJob)
 
 	// kubernetes
+	// Same authorization as core's KubernetesController: admin or "add_server".
 	kubernetesGroup := app.Group("/kubernetes")
-	kubernetesGroup.Use(local_access.New())
+	kubernetesGroup.Use(liman_permission.New("add_server"))
 	kubernetesGroup.Post("/namespaces", handlers.GetNamespaces)
 	kubernetesGroup.Post("/deployments", handlers.GetDeployments)
 	kubernetesGroup.Post("/deploymentDetails", handlers.GetDeploymentDetails)

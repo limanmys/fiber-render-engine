@@ -7,6 +7,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/limanmys/render-engine/internal/liman"
+	"github.com/limanmys/render-engine/internal/user_token"
 	"github.com/limanmys/render-engine/pkg/helpers"
 	"github.com/limanmys/render-engine/pkg/logger"
 )
@@ -31,7 +32,16 @@ func authorization(c *fiber.Ctx) error {
 			return logger.FiberError(fiber.StatusUnauthorized, err.Error())
 		}
 
+		// Handlers pass c.Locals("token") to the sandbox so extensions can call
+		// back into the render engine. Access tokens are not JWTs, so issue a
+		// short-lived JWT for this user, as cron jobs and queued reports do.
+		token, err := user_token.Create(user)
+		if err != nil {
+			return logger.FiberError(fiber.StatusInternalServerError, "cannot create user token")
+		}
+
 		c.Locals("user_id", user)
+		c.Locals("token", token)
 		return c.Next()
 	}
 

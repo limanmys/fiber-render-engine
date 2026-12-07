@@ -159,11 +159,29 @@ func DownloadFile(c *fiber.Ctx) error {
 		return err
 	}
 
-	path := filepath.Clean(c.FormValue("path"))
-	path = "/liman/extensions/" + strings.ToLower(extension.Name) + path
-	path = strings.ReplaceAll(path, "../", "/")
-	path = strings.ReplaceAll(path, "./", "/")
-	path = strings.ReplaceAll(path, "..", "")
+	// Paths are relative to the extension directory ("/reports/x.pdf").
+	// file.LocalFile opens the file inside the extension directory without
+	// following symlinks or hard links, so the root-privileged render engine
+	// cannot be made to serve files outside it.
+	relative := downloadRelativePath(c.FormValue("path"))
+	handle, err := file.LocalFile(extension.Name, relative, "", false)
+	if err != nil {
+		return logger.FiberError(fiber.StatusNotFound, "file not found")
+	}
 
-	return c.Download(path)
+	info, err := handle.Stat()
+	if err != nil {
+		handle.Close()
+		return logger.FiberError(fiber.StatusNotFound, "file not found")
+	}
+
+	c.Attachment(filepath.Base(relative))
+	// SendStream closes the handle once the response is written.
+	return c.SendStream(handle, int(info.Size()))
+}
+
+// downloadRelativePath turns the requested path into a path relative to the
+// extension directory, dropping any attempt to climb above it.
+func downloadRelativePath(path string) string {
+	return strings.TrimPrefix(filepath.Clean("/"+path), "/")
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"al.essio.dev/pkg/shellescape"
@@ -16,6 +17,42 @@ import (
 	"github.com/limanmys/render-engine/pkg/logger"
 	"github.com/mervick/aes-everywhere/go/aes256"
 )
+
+// SANDBOX_ENV_PREFIX clears the inherited environment before starting the sandbox
+const SANDBOX_ENV_PREFIX = "env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 "
+
+var targetFunctionPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// localePattern accepts language tags such as "tr", "en", "de", "en_US" or "pt-BR".
+var localePattern = regexp.MustCompile(`^[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})?$`)
+
+// SafeLocale returns locale when it is a plain language tag, otherwise the
+// default. The sandbox builds "lang/<locale>.json" paths from it, so values
+// like "../../x" must never reach it.
+func SafeLocale(locale string) string {
+	if localePattern.MatchString(locale) {
+		return locale
+	}
+	if fallback := helpers.Env("APP_LANG", "tr"); localePattern.MatchString(fallback) {
+		return fallback
+	}
+	return "tr"
+}
+
+// ValidateTargetFunction ensures the requested function name is a plain identifier.
+// An empty name is allowed for callers that only validate access.
+func ValidateTargetFunction(name string) error {
+	if !IsValidTargetFunction(name) {
+		return logger.FiberError(fiber.StatusBadRequest, "invalid function name")
+	}
+
+	return nil
+}
+
+// IsValidTargetFunction reports whether name is empty or a plain identifier
+func IsValidTargetFunction(name string) bool {
+	return name == "" || targetFunctionPattern.MatchString(name)
+}
 
 // GenerateCommand creates a command for running Sandbox PHP instance with required parameters
 func GenerateCommand(extension *models.Extension, credentials *models.Credentials, params *models.CommandParams) (string, error) {
@@ -49,7 +86,12 @@ func GenerateCommand(extension *models.Extension, credentials *models.Credential
 		}
 	}
 
-	if user.Status != 1 && !helpers.Contains(permissions, params.TargetFunction) && helpers.Contains(requiredList, params.TargetFunction) {
+	if err := ValidateTargetFunction(params.TargetFunction); err != nil {
+		return "", err
+	}
+
+	// PHP function names are case-insensitive, so permission checks must be too.
+	if user.Status != 1 && !helpers.ContainsFold(permissions, params.TargetFunction) && helpers.ContainsFold(requiredList, params.TargetFunction) {
 		return "", logger.FiberError(fiber.StatusForbidden, "you have no permission to do this")
 	}
 
@@ -89,7 +131,7 @@ func GenerateCommand(extension *models.Extension, credentials *models.Credential
 		"function":        params.TargetFunction,
 		"license":         licenceData,
 		"token":           params.Token,
-		"locale":          params.Locale,
+		"locale":          SafeLocale(params.Locale),
 		"log_id":          params.LogID,
 		"ajax":            "true",
 		"apiRoute":        "/extensionRun",
@@ -139,10 +181,12 @@ func GenerateCommand(extension *models.Extension, credentials *models.Credential
 	}
 
 	// Create command
+	// The sandbox is started with a clean environment so that secrets loaded
+	// from core .env (JWT_SECRET, APP_KEY, DB credentials...) never reach extension code.
 	command := ""
 	if helpers.Env("CONTAINER_MODE", "false") != "true" {
 		command = fmt.Sprintf(
-			"runuser %s -c 'timeout %s /usr/bin/php %s -d display_errors=on %s %s %s'",
+			SANDBOX_ENV_PREFIX+"runuser %s -c 'timeout %s /usr/bin/php %s -d display_errors=on %s %s %s'",
 			strings.Replace(extension.ID, "-", "", -1),
 			helpers.Env("EXTENSION_TIMEOUT", "30"),
 			soCommand,
@@ -152,7 +196,7 @@ func GenerateCommand(extension *models.Extension, credentials *models.Credential
 		)
 	} else {
 		command = fmt.Sprintf(
-			"runuser extuser -c 'timeout %s /usr/bin/php %s -d display_errors=on %s %s %s'",
+			SANDBOX_ENV_PREFIX+"runuser extuser -c 'timeout %s /usr/bin/php %s -d display_errors=on %s %s %s'",
 			helpers.Env("EXTENSION_TIMEOUT", "30"),
 			soCommand,
 			constants.SANDBOX_PATH,

@@ -11,7 +11,12 @@ import (
 // Clean clears long standing sessions from memory
 func Clean() {
 	now := time.Now()
-	for key, session := range Sessions.Connections {
+	// Iterate over copies: Go maps must not be read while another goroutine
+	// writes to them, which would crash the whole process.
+	for key, session := range Sessions.snapshot() {
+		if session == nil {
+			continue
+		}
 		if now.Sub(session.LastConnection).Seconds() > 266 {
 			closeSession(session, key)
 			continue
@@ -65,7 +70,10 @@ func Clean() {
 		}
 	}
 
-	for key, tunnel := range Tunnels.Connections {
+	for key, tunnel := range Tunnels.snapshot() {
+		if tunnel == nil {
+			continue
+		}
 		if now.Sub(tunnel.LastConnection).Seconds() > 266 || tunnel.SshClient == nil {
 			closeTunnel(tunnel, key)
 			continue

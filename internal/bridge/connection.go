@@ -23,6 +23,8 @@ var (
 
 // Get connection from pool
 func (p *Pool) Get(userID, serverID string) (*Session, error) {
+	p.Lock()
+	defer p.Unlock()
 	if conn, ok := p.Connections[userID+serverID]; ok {
 		return conn, nil
 	} else {
@@ -39,6 +41,8 @@ func (p *Pool) Set(userID, serverID string, session *Session) {
 
 // GetRaw connection object from pool
 func (p *Pool) GetRaw(userID, remoteHost, username string) (*Session, error) {
+	p.Lock()
+	defer p.Unlock()
 	if conn, ok := p.Connections[userID+remoteHost+username]; ok {
 		conn.LastConnection = time.Now()
 		return conn, nil
@@ -54,6 +58,18 @@ func (p *Pool) SetRaw(userID, remoteHost, username string, session *Session) {
 	p.Connections[userID+remoteHost+username] = session
 }
 
+// snapshot returns a copy of the pool so it can be iterated without holding
+// the lock while other goroutines add or remove connections.
+func (p *Pool) snapshot() map[string]*Session {
+	p.Lock()
+	defer p.Unlock()
+	copied := make(map[string]*Session, len(p.Connections))
+	for key, session := range p.Connections {
+		copied[key] = session
+	}
+	return copied
+}
+
 // Delete connection object from pool
 func (p *Pool) Delete(key string) {
 	p.Lock()
@@ -63,7 +79,9 @@ func (p *Pool) Delete(key string) {
 
 // Get Tunnel connection from pool
 func (t *TunnelPool) Get(remoteHost, remotePort, username string) (*Tunnel, error) {
-	if tunnel, ok := Tunnels.Connections[remoteHost+":"+remotePort+":"+username]; ok {
+	t.Lock()
+	defer t.Unlock()
+	if tunnel, ok := t.Connections[remoteHost+":"+remotePort+":"+username]; ok {
 		tunnel.LastConnection = time.Now()
 		return tunnel, nil
 	} else {
@@ -75,7 +93,18 @@ func (t *TunnelPool) Get(remoteHost, remotePort, username string) (*Tunnel, erro
 func (t *TunnelPool) Set(remoteHost, remotePort, username string, tunnel *Tunnel) {
 	t.Lock()
 	defer t.Unlock()
-	Tunnels.Connections[remoteHost+":"+remotePort+":"+username] = tunnel
+	t.Connections[remoteHost+":"+remotePort+":"+username] = tunnel
+}
+
+// snapshot returns a copy of the tunnel pool for lock-free iteration.
+func (t *TunnelPool) snapshot() map[string]*Tunnel {
+	t.Lock()
+	defer t.Unlock()
+	copied := make(map[string]*Tunnel, len(t.Connections))
+	for key, tunnel := range t.Connections {
+		copied[key] = tunnel
+	}
+	return copied
 }
 
 // Delete Tunnel connection from pool
@@ -101,4 +130,16 @@ func VerifyAuth(username, password, ipAddress, port, keyType string) bool {
 		return VerifyWinRm(username, password, ipAddress, port, secure)
 	}
 	return true
+}
+
+// HasLocalPort reports whether a tunnel is listening on the given local port.
+func (t *TunnelPool) HasLocalPort(port int) bool {
+	t.Lock()
+	defer t.Unlock()
+	for _, tunnel := range t.Connections {
+		if tunnel != nil && tunnel.Port == port {
+			return true
+		}
+	}
+	return false
 }

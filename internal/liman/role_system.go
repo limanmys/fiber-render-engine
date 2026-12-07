@@ -160,3 +160,24 @@ func getRoleMaps(user *models.User) ([]string, error) {
 
 	return roleID, nil
 }
+
+// HasLimanPermission reports whether the user has the given Liman-wide permission
+// (type "liman", key "id"), matching core's Permission::can($user, 'liman', 'id', $value).
+// Admin users are not handled here; callers must check user.Status themselves.
+func HasLimanPermission(user *models.User, value string) (bool, error) {
+	morphIDs, err := getRoleMaps(user)
+	if err != nil {
+		return false, err
+	}
+
+	var count int64
+	err = database.Connection().
+		Model(&models.Permission{}).
+		Where("morph_id IN ? AND type = ? AND key = ? AND value = ? AND extra IS NULL", morphIDs, "liman", "id", value).
+		Count(&count).Error
+	if err != nil {
+		return false, logger.FiberError(fiber.StatusInternalServerError, "error while fetching the permissions")
+	}
+
+	return count > 0, nil
+}

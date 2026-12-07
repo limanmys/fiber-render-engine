@@ -5,7 +5,9 @@ import (
 	"fmt"
 
 	"github.com/limanmys/render-engine/app/models"
+	"github.com/limanmys/render-engine/internal/bridge"
 	"github.com/limanmys/render-engine/pkg/kubernetes"
+	"github.com/limanmys/render-engine/pkg/logger"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -13,7 +15,17 @@ import (
 type Service struct{}
 
 func NewService() *Service {
+	// Local SSH tunnels opened by the render engine are internal services too.
+	kubernetes.DynamicPortBlocked = bridge.Tunnels.HasLocalPort
 	return &Service{}
+}
+
+// apiError logs the raw error and returns one that is safe to show to the user.
+func apiError(action string, err error) error {
+	if l := logger.Logger(); l != nil {
+		l.Sugar().Warnw("kubernetes api request failed", "action", action, "error", err)
+	}
+	return fmt.Errorf("%s: %s", action, kubernetes.PublicError(err))
 }
 
 func (k *Service) GetNamespaces(ctx context.Context, kubeconfigBase64 string) ([]models.NamespaceInfo, error) {
@@ -24,7 +36,7 @@ func (k *Service) GetNamespaces(ctx context.Context, kubeconfigBase64 string) ([
 
 	namespaces, err := kubeClient.GetClientset().CoreV1().Namespaces().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("failed to list namespaces: %v", err)
+		return nil, apiError("failed to list namespaces", err)
 	}
 
 	var namespaceList []models.NamespaceInfo
@@ -49,7 +61,7 @@ func (k *Service) GetDeployments(ctx context.Context, kubeconfigBase64, namespac
 
 	deployments, err := kubeClient.GetClientset().AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("failed to list deployments: %v", err)
+		return nil, apiError("failed to list deployments", err)
 	}
 
 	var deploymentList []models.DeploymentInfo
@@ -85,7 +97,7 @@ func (k *Service) GetDeploymentDetails(ctx context.Context, kubeconfigBase64, na
 	// Get deployment
 	deployment, err := clientset.AppsV1().Deployments(namespace).Get(ctx, deploymentName, metav1.GetOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get deployment: %v", err)
+		return nil, apiError("failed to get deployment", err)
 	}
 
 	// Get pods related to this deployment
@@ -93,7 +105,7 @@ func (k *Service) GetDeploymentDetails(ctx context.Context, kubeconfigBase64, na
 		LabelSelector: metav1.FormatLabelSelector(deployment.Spec.Selector),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get pods: %v", err)
+		return nil, apiError("failed to get pods", err)
 	}
 
 	var podList []models.PodInfo
@@ -122,7 +134,7 @@ func (k *Service) GetDeploymentDetails(ctx context.Context, kubeconfigBase64, na
 		LabelSelector: metav1.FormatLabelSelector(deployment.Spec.Selector),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get replica sets: %v", err)
+		return nil, apiError("failed to get replica sets", err)
 	}
 
 	var replicaSetList []models.ReplicaSetInfo

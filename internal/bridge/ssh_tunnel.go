@@ -313,6 +313,18 @@ func (t *Tunnel) String() string {
 }
 
 func CreateTunnelInternalKey(c *fiber.Ctx) (int, error) {
+	server, err := liman.GetServer(&models.Server{ID: c.FormValue("server_id")})
+	if err != nil {
+		return 0, err
+	}
+
+	// The stored (possibly shared) key belongs to this server only. Using it
+	// against another host would let a user log in to servers they have no
+	// permission for when credentials are reused across machines.
+	if !sameHost(c.FormValue("remote_host"), server.IPAddress, net.LookupIP) {
+		return 0, logger.FiberError(fiber.StatusForbidden, "remote_host must match the server address when using the stored key")
+	}
+
 	credentials, err := liman.GetCredentials(&models.User{
 		ID: c.Locals("user_id").(string),
 	}, &models.Server{
@@ -332,6 +344,38 @@ func CreateTunnelInternalKey(c *fiber.Ctx) (int, error) {
 	)
 
 	return port, err
+}
+
+// sameHost reports whether a and b refer to the same machine: equal after
+// normalization, or resolving to at least one common IP address.
+func sameHost(a, b string, lookup func(string) ([]net.IP, error)) bool {
+	na, nb := normalizeSshHost(a), normalizeSshHost(b)
+	if na == "" || nb == "" {
+		return false
+	}
+	if na == nb {
+		return true
+	}
+
+	resolve := func(host string) []net.IP {
+		if ip := net.ParseIP(host); ip != nil {
+			return []net.IP{ip}
+		}
+		ips, err := lookup(host)
+		if err != nil {
+			return nil
+		}
+		return ips
+	}
+
+	for _, ipA := range resolve(na) {
+		for _, ipB := range resolve(nb) {
+			if ipA.Equal(ipB) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // CreateTunnel starts a new tunnel instance and sets it into TunnelPool
