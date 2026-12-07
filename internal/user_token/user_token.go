@@ -1,10 +1,11 @@
 package user_token
 
 import (
+	"errors"
 	"os"
 	"time"
 
-	"github.com/dgrijalva/jwt-go"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 // Create a new token for user purpose of internal use
@@ -18,9 +19,13 @@ func Create(user_id string) (string, error) {
 	// Create the JWT token
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 
-	// Sign the token with a secret key
-	// Replace "your-secret-key" with your actual secret key
-	tokenString, err := token.SignedString([]byte(os.Getenv("JWT_SECRET")))
+	// Never sign with an empty key: anyone could forge such a token.
+	secret := os.Getenv("JWT_SECRET")
+	if secret == "" {
+		return "", errors.New("JWT_SECRET is not set")
+	}
+
+	tokenString, err := token.SignedString([]byte(secret))
 	if err != nil {
 		return "", err
 	}
