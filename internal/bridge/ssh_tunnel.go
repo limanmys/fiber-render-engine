@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -391,7 +392,7 @@ func CreateTunnel(remoteHost, remotePort, username, password, sshPort, connType 
 
 	// Check if existing tunnel started, if not wait until starts (max: 25sec)
 	if err == nil {
-		if t.password != password {
+		if subtle.ConstantTimeCompare([]byte(t.password), []byte(password)) != 1 {
 			return 0, errors.New("password mismatch")
 		}
 
