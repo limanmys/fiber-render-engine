@@ -68,6 +68,10 @@ func GenerateCommand(extension *models.Extension, credentials *models.Credential
 		return "", err
 	}
 
+	if err := checkAssignment(user, server, extension, liman.IsExtensionAssigned); err != nil {
+		return "", err
+	}
+
 	permissions, variables, err := liman.GetPermissions(user, extension.Name)
 	if err != nil {
 		return "", err
@@ -147,7 +151,7 @@ func GenerateCommand(extension *models.Extension, credentials *models.Credential
 		if err != nil {
 			return "", err
 		}
-		
+
 		extensionData["keycloak_auth"] = token.AccessToken
 	}
 
@@ -158,10 +162,10 @@ func GenerateCommand(extension *models.Extension, credentials *models.Credential
 		}
 
 		tokenData, err := json.Marshal(token)
-	    if err != nil {
-	        return "", err
-	    }
-		
+		if err != nil {
+			return "", err
+		}
+
 		extensionData["oauth2_token"] = string(tokenData)
 	}
 
@@ -209,6 +213,30 @@ func GenerateCommand(extension *models.Extension, credentials *models.Credential
 }
 
 // Get needed parameters and return them
+// checkAssignment allows non-admins to run an extension only on servers it is
+// assigned to. Every extension entry point (runner, background jobs, queues,
+// cron jobs, downloads) builds its command here.
+func checkAssignment(
+	user *models.User,
+	server *models.Server,
+	extension *models.Extension,
+	assigned func(serverID, extensionID string) (bool, error),
+) error {
+	if user.Status == 1 {
+		return nil
+	}
+
+	ok, err := assigned(server.ID, extension.ID)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, "error while checking the extension assignment")
+	}
+	if !ok {
+		return fiber.NewError(fiber.StatusForbidden, "this extension is not assigned to this server")
+	}
+
+	return nil
+}
+
 func GetParams(
 	extension *models.Extension,
 	credentials *models.Credentials,

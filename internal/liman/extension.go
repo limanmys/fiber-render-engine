@@ -32,6 +32,17 @@ func GetExtension(extension *models.Extension) (*models.Extension, error) {
 	return nil, logger.FiberError(fiber.StatusNotFound, "cannot found extension with this id")
 }
 
+// IsExtensionAssigned reports whether the extension is assigned to the server.
+func IsExtensionAssigned(serverID, extensionID string) (bool, error) {
+	var count int64
+	err := database.Connection().
+		Table("server_extensions").
+		Where("server_id = ? AND extension_id = ?", serverID, extensionID).
+		Count(&count).Error
+
+	return count > 0, err
+}
+
 // GetExtensionJSON Retrieves extension's JSON file from filesystem and returns it as object
 func GetExtensionJSON(extension *models.Extension) (map[string]any, error) {
 	fileName := ""
