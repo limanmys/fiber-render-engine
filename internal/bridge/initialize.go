@@ -12,8 +12,8 @@ import (
 
 // GetSession gets session from memory and if does not exists creates a new one
 func GetSession(userID, serverID, host string) (*Session, error) {
-	session, err := Sessions.Get(userID, serverID)
-	if err != nil {
+	session, ok := cachedSession(userID, serverID, host)
+	if !ok {
 		session = &Session{}
 		isConnected := session.CreateShell(userID, serverID, host)
 		if !isConnected {
@@ -24,6 +24,22 @@ func GetSession(userID, serverID, host string) (*Session, error) {
 
 	session.LastConnection = time.Now()
 	return session, nil
+}
+
+// cachedSession returns the pooled session for userID and serverID, but only if
+// it was opened for host. When the server has been repointed, the stale
+// session is closed so that neither the connection nor the credentials it was
+// opened with are reused for a different address.
+func cachedSession(userID, serverID, host string) (*Session, bool) {
+	session, err := Sessions.Get(userID, serverID)
+	if err != nil || session == nil {
+		return nil, false
+	}
+	if session.IpAddr != host {
+		closeSession(session, userID+serverID)
+		return nil, false
+	}
+	return session, true
 }
 
 // CreateShell creates a new shell with credential type and sets it on session

@@ -55,3 +55,14 @@ func TestVerifyWinRmRejectsInvalidPort(t *testing.T) {
 		t.Fatal("VerifyWinRm() = true for an invalid port")
 	}
 }
+
+func TestWinRmVerifiesTLSByDefault(t *testing.T) {
+	t.Setenv("WINRM_INSECURE_SKIP_VERIFY", "")
+	if winrmSkipTLSVerify() {
+		t.Fatal("winrmSkipTLSVerify() = true by default, want TLS verification")
+	}
+	t.Setenv("WINRM_INSECURE_SKIP_VERIFY", "true")
+	if !winrmSkipTLSVerify() {
+		t.Fatal("winrmSkipTLSVerify() = false with WINRM_INSECURE_SKIP_VERIFY=true")
+	}
+}
