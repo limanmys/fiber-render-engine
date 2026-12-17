@@ -34,6 +34,23 @@ func bindQueueUser(data map[string]interface{}, authenticatedUserID string) erro
 }
 
 // Create creates new queue
+// validateQueueData checks the fields a queued job reads as strings, so a
+// malformed job is rejected here instead of panicking in its worker.
+func validateQueueData(data map[string]interface{}) (string, error) {
+	for _, field := range []string{"server_id", "extension_id"} {
+		value, ok := data[field].(string)
+		if !ok || !helpers.CheckUUID(value) {
+			return field, errors.New(field + " must be a valid id")
+		}
+	}
+	for _, field := range []string{"target", "payload"} {
+		if _, ok := data[field].(string); !ok {
+			return field, errors.New(field + " must be a string")
+		}
+	}
+	return "", nil
+}
+
 func (h *QueueHandler) Create(c *fiber.Ctx) error {
 	var formData map[string]string
 	queue := &models.Queue{}
@@ -64,24 +81,24 @@ func (h *QueueHandler) Create(c *fiber.Ctx) error {
 		return logger.FiberError(fiber.StatusForbidden, err.Error())
 	}
 
-	if queue.Data["server_id"] == nil {
-		return c.Status(422).JSON(fiber.Map{
-			"server_id": "server id is required",
-		})
+	if field, err := validateQueueData(queue.Data); err != nil {
+		return c.Status(422).JSON(fiber.Map{field: err.Error()})
 	}
 
-	// Check if user is eligible to use this server
-	user, _ := liman.GetUser(&models.User{ID: c.Locals("user_id").(string)})
-	if user.Status == 0 {
-		var count int64
-		h.db.Model(&models.Permission{}).Find(&models.Permission{
-			MorphID: c.Locals("user_id").(string),
-			Type:    "server",
-			Value:   queue.Data["server_id"].(string),
-		}).Count(&count)
-
-		if count < 1 {
-			return logger.FiberError(fiber.StatusForbidden, "you are not allowed to use this server")
+	// JSON bodies are invisible to the permission middleware (it reads form
+	// values), so the server and extension of the job are authorized here.
+	user, err := liman.GetUser(&models.User{ID: c.Locals("user_id").(string)})
+	if err != nil {
+		return logger.FiberError(fiber.StatusForbidden, "user not found")
+	}
+	if user.Status != 1 {
+		perms, err := liman.GetObjectPermissions(user)
+		if err != nil {
+			return logger.FiberError(fiber.StatusInternalServerError, "error while getting the object permissions")
+		}
+		if !liman.HasObjectPermission(perms, "server", queue.Data["server_id"].(string)) ||
+			!liman.HasObjectPermission(perms, "extension", queue.Data["extension_id"].(string)) {
+			return logger.FiberError(fiber.StatusForbidden, "you are not allowed to use this server or extension")
 		}
 	}
 
